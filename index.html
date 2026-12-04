@@ -408,7 +408,7 @@ const BADGES = {
   pi: { '[data-card=info]': [1, 'Invoice NO. · Buyer 선택'], '[data-card=scan]': [2, '바코드 · 수량 입력'], '[data-card=items]': [3, '확인 → 📕 PDF 저장'], '[data-card=history]': [0, '저장한 PI 기록 · 팀 공유'] }
 };
 // 바이어 목록을 알파벳순으로 (한글 이름은 영문 이름 기준으로 정렬, 옆에 영문 표기)
-const BUYER_EN = { '빌랄': 'Bilal', '라지크': 'Raziq', '파비즈': 'Parviz', '하산': 'Hasan', '파힘': 'Faheem' };
+const BUYER_EN = { '빌랄': 'Bilal', '라지크': 'Raziq', '파비즈': 'Parviz', '하산': 'Hasan', '파힘': 'Faheem', '피닉스인터네셔널': 'Phoenix International', '링커': 'Linker', '옴니버스': 'Omnibus', '라이언뷰티': 'Lion Beauty' };
 function sortBuyerOptions(sel) {
   if (!sel) return;
   const keep = sel.value;
@@ -677,8 +677,54 @@ function addExtraBuyer(t, d) {
     return { t: Object.assign({}, t, { margin, ksg: pi(t.ksg), aja: pi(t.aja) }), d: Object.assign({}, d, { ITEMS, BDEF }) };
   } catch (e) { console.warn('바이어 추가 실패', e); return { t, d }; }
 }
+// ---- '바이어별단가등급' 시트에만 있는 바이어를 시트 그대로 추가 (2026-12-04) ----
+// 백엔드가 d.EXTRA = [{name, country, category, g:{브랜드: 등급번호}, f:{브랜드: %}}] 를 보내 줌.
+// 등급(M/B/C/D/미라야/화이츠)이 적힌 브랜드만 그 등급 단가, 빈 브랜드는 단가 없음(직접 입력), % 칸은 '지정 마진율' 안내만.
+function addSheetBuyers(t, d) {
+  try {
+    const list = Array.isArray(d.EXTRA) ? d.EXTRA : [];
+    if (!list.length) return { t, d };
+    const q = s => JSON.stringify(s);
+    const rxB = /(BUYERS = \[[^\]]*)\]/, rxMap = /(const PIMAP = \[[^\]]*)\]/;
+    const rxInfo = /(const BUYER_INFO = \[[\s\S]*?\})\s*,?\s*\n\];/, rxSheet = /(const BUYER_SHEET = \[[\s\S]*?\})\s*,?\s*\n\];/;
+    const ok = rxB.test(t.margin) && rxMap.test(t.margin) && ['ksg', 'aja'].every(k => rxB.test(t[k]) && rxInfo.test(t[k]) && rxSheet.test(t[k]))
+      && Array.isArray(d.BDEF) && Array.isArray(d.ITEMS) && Array.isArray(d.D);
+    if (!ok) { console.warn('시트 바이어 추가 건너뜀: 화면 틀 모양이 달라요'); return { t, d }; }
+    const names = s => (s.match(rxB)[1].match(/"[^"]*"/g) || []).map(x => JSON.parse(x));
+    const have = new Set(names(t.aja).concat(names(t.margin)).map(n => n.trim().toUpperCase()));
+    const add = list.filter(b => b && b.name && !have.has(String(b.name).trim().toUpperCase()));
+    if (!add.length) return { t, d };
+    let piIdx = names(t.aja).length, mIdx = d.BDEF.length;
+    if ((d.ITEMS[0] && d.ITEMS[0][12] || []).length !== piIdx) { console.warn('시트 바이어 추가 건너뜀: 단가 열 수가 달라요'); return { t, d }; }
+    const byBc = new Map(); d.D.forEach(r => { if (r && !byBc.has(String(r[2]))) byBc.set(String(r[2]), r); });
+    const dRow = (row, i) => (d.D[i] && String(d.D[i][2]) === String(row[0])) ? d.D[i] : (byBc.get(String(row[0])) || null);
+    const ITEMS = d.ITEMS.map((row, i) => {
+      const r = dRow(row, i), p = row[12].slice();
+      add.forEach(b => { const g = r && b.g ? b.g[r[0]] : undefined; const v = (g !== undefined && r[8]) ? r[8][g] : 0; p.push(v > 0 ? v : null); });
+      const nr = row.slice(); nr[12] = p; return nr;
+    });
+    const BG = Object.assign({}, d.BG), FIXR = Object.assign({}, d.FIXR), BDEF = d.BDEF.slice(), mapAdd = [];
+    let tm = t.margin, tk = t.ksg, ta = t.aja;
+    const pi = (src, b) => src.replace(rxB, (m, a) => a + ',' + q(b.name) + ']')
+      .replace(rxInfo, (m, a) => a + ',\n  { company: ' + q(b.name) + ', address: "", contact: "" }\n];')
+      .replace(rxSheet, (m, a) => a + ',\n  { buyer: ' + q(b.name) + ', country: ' + q(b.country || '') + ' }\n];');
+    add.forEach(b => {
+      if (b.g && Object.keys(b.g).length) BG[mIdx] = b.g;
+      if (b.f && Object.keys(b.f).length) FIXR[mIdx] = b.f;
+      BDEF.push(99);                                   // 99 = 없는 등급 → 등급 빈 브랜드는 단가 없음
+      tm = tm.replace(rxB, (m, a) => a + ',' + q(b.name) + ']');
+      mapAdd.push(piIdx);
+      tk = pi(tk, b); ta = pi(ta, b);
+      piIdx++; mIdx++;
+    });
+    tm = tm.replace(rxMap, (m, a) => a + ',' + mapAdd.join(',') + ']')
+      .replace('const PNAME_EN = i => i < NB ? BUYERS_EN[i] : GRADES[i-NB];', () => 'const PNAME_EN = i => i < NB ? (BUYERS_EN[i] || BUYERS[i]) : GRADES[i-NB];');
+    return { t: Object.assign({}, t, { margin: tm, ksg: tk, aja: ta }), d: Object.assign({}, d, { ITEMS, BG, FIXR, BDEF }) };
+  } catch (e) { console.warn('시트 바이어 추가 실패', e); return { t, d }; }
+}
 function buildSrc(t, d) {
   ({ t, d } = addExtraBuyer(t, d));
+  ({ t, d } = addSheetBuyers(t, d));
   // PI 생성기 환율 고정 (2026-11-19 요청: 1335원). 시트 환율(1360)은 건드리지 않고 화면에서만 적용
   try { d = Object.assign({}, d, { SHEET: Object.assign({}, d.SHEET, { fx: FX_FORCE }) }); } catch (e) {}
   const put = (src, ph, text) => {
