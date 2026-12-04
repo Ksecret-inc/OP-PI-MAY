@@ -419,57 +419,9 @@ function sortBuyerOptions(sel) {
   opts.sort((a, b) => key(a).localeCompare(key(b), 'en')).forEach(o => box.appendChild(o));
   sel.value = keep;
 }
-// PI 화면(KSG·AJA): 원화 환율 칸 + 원화 단가·합계 열 (화면 확인용, 인쇄·PDF·엑셀에는 들어가지 않음)
-function addKrw(key) {
-  try {
-    const f = frames[key], w = f.contentWindow, d = f.contentDocument;
-    if (!d || d.getElementById('krwFx') || typeof w.refreshComputed !== 'function') return;
-    const aedInp = d.getElementById('fxRate'); if (!aedInp) return;
-    const m = (SRC.margin || '').match(/"fx":([0-9.]+)/), sheetFx = m ? parseFloat(m[1]) : 0;
-    const box = d.createElement('div'); box.className = 'field';
-    box.innerHTML = '<label>KRW 환율 <span class="hint">(1 USD = ? KRW · 기본값은 시트 환율 · 아래 품목 리스트에 원화 단가·합계로 표시, 인쇄에는 안 나옴)</span></label>' +
-      '<input type="number" id="krwFx" step="0.1" min="0">';
-    aedInp.closest('.field').after(box);
-    const inp = d.getElementById('krwFx'); inp.value = sheetFx || '';
-    // 표 머리·바닥·합계 줄에 원화 칸 추가
-    const thAED = [...d.querySelectorAll('thead th')].find(th => /Total/.test(th.textContent) && /AED/.test(th.textContent));
-    if (thAED) thAED.insertAdjacentHTML('afterend', '<th style="width:90px;" class="no-print">Unit Price<br>(KRW)</th><th style="width:110px;" class="no-print">Total<br>(KRW)</th>');
-    const tdAED = d.getElementById('totalAmountAED');
-    if (tdAED) tdAED.insertAdjacentHTML('afterend', '<td class="no-print"></td><td class="no-print" id="totalAmountKRW">₩0</td>');
-    const tAED = d.getElementById('tAmountAED');
-    if (tAED) tAED.parentElement.insertAdjacentHTML('afterend', '<div class="no-print">Total Amount: <b id="tAmountKRW">₩0</b> <span style="font-weight:400;color:#667085;font-size:12px" id="tKrwNote"></span></div>');
-    const won = v => '₩' + Math.round(v || 0).toLocaleString('en-US');
-    const paint = () => {
-      const fx = parseFloat(inp.value) || 0, items = w.eval('lineItems');
-      let total = 0;
-      d.querySelectorAll('#itemsBody tr.empty-row td').forEach(td => { td.colSpan = 15; });
-      d.querySelectorAll('#itemsBody tr[data-rowid]').forEach(tr => {
-        const li = items.find(x => x.rowId === parseInt(tr.dataset.rowid, 10)); if (!li) return;
-        let u = tr.querySelector('.c-ukrw'), t = tr.querySelector('.c-tkrw');
-        if (!u) {
-          const after = tr.querySelector('.c-taed'); if (!after) return;
-          after.insertAdjacentHTML('afterend', '<td class="c-ukrw no-print"></td><td class="c-tkrw no-print"></td>');
-          u = tr.querySelector('.c-ukrw'); t = tr.querySelector('.c-tkrw');
-        }
-        const amt = (li.qty || 0) * (li.unitPriceUSD || 0) * fx;
-        u.textContent = fx ? won((li.unitPriceUSD || 0) * fx) : '-';
-        t.textContent = fx ? won(amt) : '-';
-        total += amt;
-      });
-      const tk = d.getElementById('totalAmountKRW'); if (tk) tk.textContent = fx ? won(total) : '-';
-      const tb = d.getElementById('tAmountKRW'); if (tb) tb.textContent = fx ? won(total) : '-';
-      const nt = d.getElementById('tKrwNote'); if (nt) nt.textContent = fx ? '(1 USD = ₩' + fx.toLocaleString('en-US') + (fx === sheetFx ? ' · 시트 환율' : '') + ')' : '';
-    };
-    const orig = w.refreshComputed;
-    w.refreshComputed = function () { const r = orig.apply(this, arguments); try { paint(); } catch (e) {} return r; };
-    inp.addEventListener('input', paint);
-    paint();
-  } catch (e) { console.warn('원화 환율 칸 추가 실패', e); }
-}
 function decorate(key) {
   try {
     const d = frames[key].contentDocument;
-    if (key === 'ksg' || key === 'aja') addKrw(key);
     if (d && !d.getElementById('ksgBuyerSorted')) {
       sortBuyerOptions(d.getElementById(key === 'margin' ? 'buyer' : 'buyerSelect'));
       const mk = d.createElement('meta'); mk.id = 'ksgBuyerSorted'; d.head.appendChild(mk);
@@ -652,12 +604,23 @@ function buildSrc(t, d) {
   // 엉뚱한 품목 기준으로 계산되던 문제 → 바코드로 현재 품목 순번을 다시 찾아 맞춤 (2026-11-25)
   // + 마진율(%)도 저장 당시 원가 대신 현재 시트 원가 기준으로 계산 (2026-11-26)
   const REIDX_FN = "function reIdx(li) { if (li.manual || li.itemIdx === null || li.itemIdx === undefined) return -1; let k = li.itemIdx; const r0 = ITEMS[li['itemIdx']]; if (!(r0 && r0[0] === li.barcode)) { const c = []; for (let i = 0; i < ITEMS.length; i++) if (ITEMS[i][0] === li.barcode) c.push(i); if (!c.length) return -1; const n = c.find(i => ITEMS[i][2] === li.item); k = (n !== undefined ? n : c[0]); li.itemIdx = k; } const rk = ITEMS[k]; if (rk && rk[6]) li.costUSD = rk[6]; return k; }\n";
+  // 아웃박스(박스 입수) 수량 규칙 (2026-12-04): 시트 'Qty per Box'가 있는 품목은 그 배수만 입력 가능. 입수 정보가 없으면 제한 없음.
+  const BOXQ_FN = "function boxQtyOf(li) { if (li.manual) return 0; const k = reIdx(li); const r = k >= 0 ? ITEMS[k] : null; const b = r ? r[7] : li.qtyPerBox; return b > 0 ? b : 0; }\n";
+  const BOXQ_INPUT = "  tbody.querySelectorAll('input[data-f=\"qty\"]').forEach(inp => {\n    const tr0 = inp.closest('tr'); const li0 = lineItems.find(x => x.rowId === parseInt(tr0.dataset.rowid, 10)); if (!li0) return;\n    const bq = boxQtyOf(li0); if (!(bq > 0)) return;\n    inp.step = String(bq); inp.min = '0'; inp.title = '박스 입수 ' + bq + '개 단위로만 입력됩니다';\n    inp.addEventListener('focus', () => { li0._fq = li0.qty; });\n    inp.addEventListener('change', () => {\n      const q = parseFloat(inp.value) || 0; if (q > 0 && q % bq === 0) return;\n      let ok = li0._fq; if (!(ok > 0 && ok % bq === 0)) ok = Math.max(bq, Math.ceil(q / bq) * bq);\n      li0.qty = ok; inp.value = String(ok); refreshComputed();\n      showMsg('수량은 박스 입수(' + bq + '개)의 배수만 입력할 수 있어요 → ' + ok + '개로 되돌렸습니다', 'error');\n    });\n  });\n";
   const fixIdx = s => {
     if (s.indexOf('function bilalPriceOf(li) {') < 0) return s;
     return s
       .replace('function bilalPriceOf(li) {', () => REIDX_FN + 'function bilalPriceOf(li) {')
       .split('ITEMS[li.itemIdx]').join('ITEMS[reIdx(li)]')
       .replace('function marginStr(li) {', () => 'function marginStr(li) { reIdx(li);')
+      .replace('function bilalPriceOf(li) {', () => BOXQ_FN + 'function bilalPriceOf(li) {')
+      .replace("    existing.qty += 1;\n    renderTable();\n    showMsg('기존 품목 수량 +1: ' + row[2], 'ok');", () => "    const _b = (row[7] > 0 ? row[7] : 1); existing.qty += _b;\n    renderTable();\n    showMsg('기존 품목 수량 +' + _b + ': ' + row[2], 'ok');")
+      .replace("    qty: 1,\n    unit: 'EA',\n    buyerIdx: buyerIdx,\n    costUSD: row[6] || 0,", () => "    qty: (row[7] > 0 ? row[7] : 1),\n    unit: 'EA',\n    buyerIdx: buyerIdx,\n    costUSD: row[6] || 0,")
+      .replace("  tbody.querySelectorAll('input[data-f]').forEach(inp => {", () => BOXQ_INPUT + "  tbody.querySelectorAll('input[data-f]').forEach(inp => {")
+      .replace("    const row = ITEMS[idx];\n    const hasPrice = p.price !== null;", () => "    const row = ITEMS[idx];\n    if (row[7] > 0 && p.qty % row[7] !== 0) { leftover.push(line); notFound.push('수량이 박스 입수(' + row[7] + '개)의 배수가 아님: ' + row[0] + ' ' + row[2] + ' / 수량 ' + p.qty); return; }\n    const hasPrice = p.price !== null;")
+      .replace('let found = 0, manual = 0, noPrice = 0, multi = 0;', () => 'let found = 0, manual = 0, noPrice = 0, multi = 0; const badBox = [];')
+      .replace("      const idx = cands[0], row = ITEMS[idx];\n      const ex = lineItems.find(li => li.itemIdx === idx);", () => "      const idx = cands[0], row = ITEMS[idx];\n      if (row[7] > 0 && it.qty % row[7] !== 0) { badBox.push(row[2] + ' (' + it.qty + '개, 입수 ' + row[7] + ')'); return; }\n      const ex = lineItems.find(li => li.itemIdx === idx);")
+      .replace("  showMsg(msg, (manual || noPrice) ? 'error' : 'ok');", () => "  if (badBox.length) msg += ' · 박스 입수의 배수가 아니라 제외 ' + badBox.length + '개: ' + badBox.slice(0, 5).join(', ') + (badBox.length > 5 ? ' …' : '');\n  showMsg(msg, (manual || noPrice || badBox.length) ? 'error' : 'ok');")
       .replace("lineItems = JSON.parse(JSON.stringify(r.lineItems || [])).map(li => ({ ...li, overridden: true }));", () => "lineItems = JSON.parse(JSON.stringify(r.lineItems || [])).map(li => ({ ...li, overridden: true })); lineItems.forEach(li => { if (!li.manual) reIdx(li); });");
   };
   const tt = s => fixIdx(bank(s.replace('id="shippingTerms" value="FOB"', 'id="shippingTerms" value="FOB KOREA"')));
