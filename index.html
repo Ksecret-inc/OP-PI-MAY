@@ -456,21 +456,59 @@ function addBoxCol(key) {
     paint();
   } catch (e) { console.warn('박스 칸 추가 실패', e); }
 }
-// PI 화면(KSG·AJA) 2단계: 바이어가 사진+수량만 보낸 경우 → '사진 오더 → PI' 페이지로 연결 (읽은 결과를 일괄 추가 칸에 붙여넣기)
+// PI 화면(KSG·AJA) 2단계: 사진 오더 (2026-12-04 무료 방식)
+// 사진은 claude.ai '사진 오더 → PI' 페이지가 읽고 결과(바코드⇥수량)를 자동 복사 → 이 PI 화면 아무 데나 Ctrl+V 하면 바로 추가
 const PHOTO_ORDER_URL = 'https://claude.ai/artifact/36Fa4kK5rFrcU26c7XM3tP';
+const PI_PASTE = {};   // 탭(ksg/aja)별 붙여넣기 처리 — 상단 바에 포커스가 있을 때도 지금 보고 있는 PI 탭으로 넘김
 function addPhotoLink(key) {
   try {
     const d = frames[key].contentDocument;
     if (!d || d.getElementById('photoOrderBox')) return;
-    const btn = d.getElementById('bulkAddBtn'); if (!btn) return;
+    const btn = d.getElementById('bulkAddBtn'), ta = d.getElementById('bulkText'); if (!btn || !ta) return;
     const box = d.createElement('div'); box.id = 'photoOrderBox';
-    box.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px dashed #c9d3e3;border-radius:8px;font-size:13px;color:#475467;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center';
-    box.innerHTML = '<b style="color:#1d2939">바이어가 제품 사진 + 수량만 보냈다면</b>' +
-      '<a href="' + PHOTO_ORDER_URL + '" target="_blank" rel="noopener" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600;border-radius:6px;padding:7px 12px">사진 오더 → PI 열기</a>' +
-      '<span>캡처 붙여넣기 → 사진 읽기 → 결과 복사 → 위 "품목 일괄 추가" 칸에 붙여넣고 [붙여넣은 품목 추가]</span>';
-    btn.insertAdjacentElement('afterend', box);
+    box.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px dashed #c9d3e3;border-radius:8px;font-size:13px;color:#475467;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;transition:background .3s';
+    box.innerHTML = '<b style="color:#1d2939">📷 사진 오더</b>' +
+      '<a href="' + PHOTO_ORDER_URL + '" target="_blank" rel="noopener" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600;border-radius:6px;padding:7px 12px">사진 오더 페이지 열기</a>' +
+      '<span>캡처 Ctrl+V → 자동으로 읽고 복사 → <b style="color:#1d2939">이 PI 화면 아무 데나 Ctrl+V</b> → 바로 추가</span>' +
+      '<span class="ph-msg" role="status" style="font-weight:700"></span>';
+    const tb = btn.closest('.toolbar');
+    (tb || btn).insertAdjacentElement('afterend', box);
+    const say = (t, bad) => {
+      const m = box.querySelector('.ph-msg'); m.textContent = t; m.style.color = bad ? '#d92d20' : '#067647';
+      box.style.background = bad ? '#fff4f2' : '#ecfdf3'; setTimeout(() => { box.style.background = ''; }, 1800);
+    };
+    const LINE = /^\s*\d{8,14}\s*\t\s*\d+(?:\.\d+)?\s*$/;
+    let last = { t: '', at: 0 };
+    PI_PASTE[key] = e => {
+      const cd = e.clipboardData; if (!cd) return;
+      if (e.target === ta) return;   // 일괄 추가 칸에 직접 붙여넣으면 원래대로 (고친 뒤 [붙여넣은 품목 추가])
+      if ([...cd.items].some(it => it.kind === 'file' && /^image\//.test(it.type))) {
+        e.preventDefault(); e.stopPropagation(); box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        say('사진은 [사진 오더 페이지 열기]에 붙여넣어 주세요 → 읽은 결과를 여기서 Ctrl+V', true); return;
+      }
+      const lines = (cd.getData('text/plain') || '').split(/\r?\n/).filter(l => l.trim());
+      if (!lines.length || !lines.every(l => LINE.test(l))) return;   // '바코드⇥수량' 목록일 때만 (바코드 하나·글자 붙여넣기는 원래대로)
+      e.preventDefault(); e.stopPropagation();
+      const text = lines.map(l => l.trim().replace(/\s*\t\s*/, '\t')).join('\n');
+      if (text === last.t && Date.now() - last.at < 30 * 60e3 &&
+          !confirm('방금 넣은 것과 같은 목록이에요 (' + lines.length + '줄).\n한 번 더 넣으면 같은 품목은 수량이 더해져요. 그래도 넣을까요?')) return;
+      last = { t: text, at: Date.now() };
+      const keep = ta.value.replace(/\s+$/, '');   // 일괄 칸에 남아 있던 글자(못 찾은 줄 등)는 건드리지 않고 그대로 둠
+      ta.value = text; btn.click();   // 기존 [붙여넣은 품목 추가] 그대로 (바이어 단가 적용 · 같은 품목 수량 합산 · 못 찾은 품목 알림)
+      const rest = ta.value.replace(/\s+$/, ''), left = rest ? rest.split('\n').length : 0;
+      ta.value = [keep, rest].filter(Boolean).join('\n');
+      say('📋 ' + (lines.length - left) + '줄을 PI에 넣었어요' + (left ? ' · 못 찾은 ' + left + '줄은 위 칸에 남겨 뒀어요' : '') + ' — 아래 품목 리스트에서 확인하세요', !!left);
+      updateCounts();
+    };
+    d.addEventListener('paste', PI_PASTE[key], true);
   } catch (e) { console.warn('사진 오더 연결 추가 실패', e); }
 }
+// 상단 바(탭 줄 등)에 포커스가 있을 때 Ctrl+V 해도 지금 보고 있는 PI 탭에 넣음
+document.addEventListener('paste', e => {
+  const t = e.target;
+  if (t && t.closest && t.closest('input,textarea,select,[contenteditable="true"]')) return;
+  if ((current === 'ksg' || current === 'aja') && PI_PASTE[current]) PI_PASTE[current](e);
+});
 function decorate(key) {
   try {
     const d = frames[key].contentDocument;
