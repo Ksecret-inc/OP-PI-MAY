@@ -426,30 +426,31 @@ function addBoxCol(key) {
     if (!d || d.getElementById('boxColMark') || typeof w.refreshComputed !== 'function' || typeof w.boxQtyOf !== 'function') return;
     const th = [...d.querySelectorAll('thead th')].find(t => t.textContent.trim() === 'Un');
     if (!th) return;
-    th.insertAdjacentHTML('afterend', '<th style="width:120px;" class="no-print" id="boxColMark">박스<br>(입수)</th>');
+    th.insertAdjacentHTML('afterend', '<th style="width:70px;" class="no-print" id="boxColMark">입수</th><th style="width:110px;" class="no-print">박스</th>');
     const tu = d.getElementById('totalUnit');
-    if (tu) tu.insertAdjacentHTML('afterend', '<td class="no-print" id="totalBoxes"></td>');
+    if (tu) tu.insertAdjacentHTML('afterend', '<td class="no-print"></td><td class="no-print" id="totalBoxes"></td>');
     const fmt = n => (Math.round(n * 100) / 100).toLocaleString('en-US');
     const paint = () => {
       const items = w.eval('lineItems'); let boxes = 0, noInfo = 0;
-      d.querySelectorAll('#itemsBody tr.empty-row td').forEach(td => { td.colSpan = 14; });
+      d.querySelectorAll('#itemsBody tr.empty-row td').forEach(td => { td.colSpan = 15; });
       d.querySelectorAll('#itemsBody tr[data-rowid]').forEach(tr => {
         const li = items.find(x => x.rowId === parseInt(tr.dataset.rowid, 10)); if (!li) return;
-        let c = tr.querySelector('.c-box');
+        let c = tr.querySelector('.c-box'), ib = tr.querySelector('.c-inbox');
         if (!c) {
           const un = tr.querySelector('input[data-f="unit"]'); if (!un) return;
-          un.closest('td').insertAdjacentHTML('afterend', '<td class="c-box no-print" style="white-space:nowrap;font-size:12px"></td>');
-          c = tr.querySelector('.c-box');
+          un.closest('td').insertAdjacentHTML('afterend', '<td class="c-inbox no-print" style="white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums"></td><td class="c-box no-print" style="white-space:nowrap;font-variant-numeric:tabular-nums"></td>');
+          c = tr.querySelector('.c-box'); ib = tr.querySelector('.c-inbox');
         }
         const bq = w.boxQtyOf(li), q = parseFloat(li.qty) || 0;
-        if (!(bq > 0)) { c.innerHTML = '<span style="color:#98a2b3">입수 정보 없음</span>'; noInfo++; return; }
+        if (!(bq > 0)) { ib.innerHTML = '<span style="color:#98a2b3">-</span>'; c.innerHTML = '<span style="color:#98a2b3;font-size:12px">입수 정보 없음</span>'; noInfo++; return; }
+        ib.textContent = bq.toLocaleString('en-US');
         const n = q / bq; boxes += n;
         c.innerHTML = Number.isInteger(n)
-          ? '<b>' + fmt(n) + '박스</b> <span style="color:#667085">(입수 ' + bq + ')</span>'
-          : '<b style="color:#d92d20">' + fmt(n) + '박스 ⚠</b> <span style="color:#d92d20">배수 아님 (입수 ' + bq + ')</span>';
+          ? '<b>' + fmt(n) + '</b>'
+          : '<b style="color:#d92d20">' + fmt(n) + ' ⚠</b> <span style="color:#d92d20;font-size:12px">배수 아님</span>';
       });
       const tb = d.getElementById('totalBoxes');
-      if (tb) tb.innerHTML = '<b>' + fmt(boxes) + '박스</b>' + (noInfo ? ' <span style="color:#98a2b3;font-weight:400">(입수 정보 없는 ' + noInfo + '개 제외)</span>' : '');
+      if (tb) tb.innerHTML = '<b>' + fmt(boxes) + '</b>' + (noInfo ? ' <span style="color:#98a2b3;font-weight:400;font-size:12px">(입수 정보 없는 ' + noInfo + '개 제외)</span>' : '');
     };
     const orig = w.refreshComputed;
     w.refreshComputed = function () { const r = orig.apply(this, arguments); try { paint(); } catch (e) {} return r; };
