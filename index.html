@@ -456,10 +456,26 @@ function addBoxCol(key) {
     paint();
   } catch (e) { console.warn('박스 칸 추가 실패', e); }
 }
+// PI 화면(KSG·AJA) 2단계: 바이어가 사진+수량만 보낸 경우 → '사진 오더 → PI' 페이지로 연결 (읽은 결과를 일괄 추가 칸에 붙여넣기)
+const PHOTO_ORDER_URL = 'https://claude.ai/artifact/36Fa4kK5rFrcU26c7XM3tP';
+function addPhotoLink(key) {
+  try {
+    const d = frames[key].contentDocument;
+    if (!d || d.getElementById('photoOrderBox')) return;
+    const btn = d.getElementById('bulkAddBtn'); if (!btn) return;
+    const box = d.createElement('div'); box.id = 'photoOrderBox';
+    box.style.cssText = 'margin-top:10px;padding:10px 12px;border:1px dashed #c9d3e3;border-radius:8px;font-size:13px;color:#475467;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center';
+    box.innerHTML = '<b style="color:#1d2939">바이어가 제품 사진 + 수량만 보냈다면</b>' +
+      '<a href="' + PHOTO_ORDER_URL + '" target="_blank" rel="noopener" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600;border-radius:6px;padding:7px 12px">사진 오더 → PI 열기</a>' +
+      '<span>캡처 붙여넣기 → 사진 읽기 → 결과 복사 → 위 "품목 일괄 추가" 칸에 붙여넣고 [붙여넣은 품목 추가]</span>';
+    btn.insertAdjacentElement('afterend', box);
+  } catch (e) { console.warn('사진 오더 연결 추가 실패', e); }
+}
 function decorate(key) {
   try {
     const d = frames[key].contentDocument;
     if (key === 'ksg' || key === 'aja') addBoxCol(key);
+    if (key === 'ksg' || key === 'aja') addPhotoLink(key);
     if (d && !d.getElementById('ksgBuyerSorted')) {
       sortBuyerOptions(d.getElementById(key === 'margin' ? 'buyer' : 'buyerSelect'));
       const mk = d.createElement('meta'); mk.id = 'ksgBuyerSorted'; d.head.appendChild(mk);
